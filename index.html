@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Black Hole Simulation</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Scene setup
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        camera.position.set(0, 2, 8);
+        camera.lookAt(0, 0, 0);
+
+        // Starfield background
+        const starsGeometry = new THREE.BufferGeometry();
+        const starsCount = 3000;
+        const starPositions = new Float32Array(starsCount * 3);
+
+        for (let i = 0; i < starsCount * 3; i += 3) {
+            starPositions[i] = (Math.random() - 0.5) * 200;
+            starPositions[i + 1] = (Math.random() - 0.5) * 200;
+            starPositions[i + 2] = (Math.random() - 0.5) * 200;
+        }
+
+        starsGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+        const starsMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.5 });
+        const starField = new THREE.Points(starsGeometry, starsMaterial);
+        scene.add(starField);
+
+        // Event Horizon (Black Center)
+        const holeGeometry = new THREE.SphereGeometry(1.5, 64, 64);
+        const holeMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
+        const blackHole = new THREE.Mesh(holeGeometry, holeMaterial);
+        scene.add(blackHole);
+
+        // Accretion Disk Shader
+        const diskGeometry = new THREE.PlaneGeometry(10, 10, 64, 64);
+        const diskMaterial = new THREE.ShaderMaterial({
+            vertexShader: `
+                varying vec2 vUv;
+                varying vec3 vPosition;
+                void main() {
+                    vUv = uv;
+                    vPosition = position;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec2 vUv;
+                varying vec3 vPosition;
+                uniform float uTime;
+
+                void main() {
+                    float dist = length(vPosition.xy);
+                    if (dist < 1.5 || dist > 5.0) {
+                        discard;
+                    }
+
+                    // Rotating spiral noise texture effect
+                    float angle = atan(vPosition.y, vPosition.x) + uTime * 0.5;
+                    float intensity = sin(angle * 5.0 + dist * 3.0) * 0.3 + 0.7;
+
+                    // Temperature gradient color (Hot blue/white inner, orange/red outer)
+                    float normDist = (dist - 1.5) / 3.5;
+                    vec3 innerColor = vec3(1.0, 0.9, 0.7);
+                    vec3 outerColor = vec3(0.9, 0.2, 0.05);
+                    vec3 color = mix(innerColor, outerColor, normDist) * intensity;
+
+                    // Falloff edges
+                    float alpha = smoothstep(1.5, 1.8, dist) * (1.0 - smoothstep(4.0, 5.0, dist));
+                    gl_FragColor = vec4(color, alpha * 0.9);
+                }
+            `,
+            uniforms: {
+                uTime: { value: 0.0 }
+            },
+            transparent: true,
+            side: THREE.DoubleSide
+        });
+
+        const accretionDisk = new THREE.Mesh(diskGeometry, diskMaterial);
+        accretionDisk.rotation.x = Math.PI / 2;
+        scene.add(accretionDisk);
+
+        // Gravitational Lensing Halo
+        const haloGeometry = new THREE.SphereGeometry(1.7, 64, 64);
+        const haloMaterial = new THREE.ShaderMaterial({
+            vertexShader: `
+                varying vec3 vNormal;
+                void main() {
+                    vNormal = normalize(normalMatrix * normal);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vNormal;
+                void main() {
+                    float intensity = pow(0.6 - dot(vNormal, vec3(0, 0, 1.0)), 2.0);
+                    gl_FragColor = vec4(1.0, 0.5, 0.2, intensity * 0.6);
+                }
+            `,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            side: THREE.BackSide
+        });
+
+        const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+        scene.add(halo);
+
+        // Mouse interactions
+        let mouseX = 0, mouseY = 0;
+        document.addEventListener('mousemove', (event) => {
+            mouseX = (event.clientX / window.innerWidth - 0.5) * 2;
+            mouseY = (event.clientY / window.innerHeight - 0.5) * 2;
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Animation Loop
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const elapsedTime = clock.getElapsedTime();
+            diskMaterial.uniforms.uTime.value = elapsedTime;
+
+            // Camera movement based on mouse
+            camera.position.x += (mouseX * 6 - camera.position.x) * 0.05;
+            camera.position.y += (-mouseY * 6 - camera.position.y) * 0.05;
+            camera.lookAt(0, 0, 0);
+
+            // Subtle rotation
+            accretionDisk.rotation.z = elapsedTime * 0.1;
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
